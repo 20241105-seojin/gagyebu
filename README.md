@@ -181,7 +181,7 @@ sudo apt install build-essential unzip                       # 터미널 버전
 sudo apt install libgtk-3-dev fonts-noto-cjk fonts-noto-color-emoji   # GUI 버전 (한글·이모지 폰트 포함)
 
 # 1) 코드 받기
-git clone https://github.com/<내-아이디>/gagyebu.git
+git clone https://github.com/<20241105-seojin>/gagyebu.git
 cd gagyebu
 
 # 2) 빌드 + 데이터 폴더 권한 설정 (cron 까지 등록하려면 --cron)
