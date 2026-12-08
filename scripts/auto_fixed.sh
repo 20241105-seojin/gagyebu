@@ -1,7 +1,7 @@
 #!/bin/bash
 # cron 이 매일 실행하는 자동 처리 스크립트
 #  - 결제일이 된 고정지출(통신비, 구독료 등)을 거래 내역에 자동 등록
-#  - 달이 바뀌면 지난달 예비비를 정산(reserve.txt)
+#  - 달이 바뀌면 지난달 비상금을 정산(reserve.txt)
 #  - 매달 1일에는 지난달 리포트를 reports/ 에 저장
 #
 # crontab 예시 (매일 00:05):  5 0 * * * /경로/gagyebu/scripts/auto_fixed.sh

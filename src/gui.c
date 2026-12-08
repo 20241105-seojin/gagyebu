@@ -1,7 +1,7 @@
 /*
  * 가계부 - GTK3 GUI
  *
- * 탭 구성: 대시보드 / 수입·지출 / 카테고리 설정 / 예비비 / 리포트
+ * 탭 구성: 대시보드 / 수입·지출 / 카테고리 설정 / 비상금 / 리포트
  * 빌드: make  (gcc ... $(pkg-config --cflags --libs gtk+-3.0))
  */
 #define _POSIX_C_SOURCE 200809L
@@ -25,7 +25,8 @@ static GtkListStore *tx_store;
 /* 카테고리 */
 static GtkWidget *cat_view, *cat_name, *cat_type, *cat_budget, *cat_day, *set_warn, *set_danger, *set_reserve;
 static GtkListStore *cat_store;
-/* 예비비 */
+static char sel_cat[NAME_LEN] = ""; /* 목록에서 선택한 카테고리 이름 */
+/* 비상금 */
 static GtkWidget *res_summary, *res_bar, *res_uses;
 static GtkListStore *res_store;
 /* 리포트 */
@@ -235,7 +236,7 @@ static void refresh_dashboard(const Analysis *A)
             else snprintf(st, sizeof st, "📅 %d일 결제", s->cat->day);
             cls = "neutral";
         } else {
-            snprintf(st, sizeof st, "💰 예비비");
+            snprintf(st, sizeof st, "💰 비상금");
             cls = "reserve";
         }
         gtk_style_context_add_class(gtk_widget_get_style_context(bar), cls);
@@ -263,7 +264,7 @@ static GtkWidget *build_dashboard(void)
     gtk_grid_attach(GTK_GRID(grid), make_card("이번 달 잔액", &card_balance), 0, 0, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), make_card("하루 권장 지출액", &card_daily), 1, 0, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), make_card("월말 예상 지출", &card_pred), 2, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(grid), make_card("예비비 잔액", &card_reserve), 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), make_card("비상금 잔액", &card_reserve), 0, 1, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), make_card("예상 적립 달성률", &card_saving), 1, 1, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), make_card("이번 달 진행", &card_elapsed), 2, 1, 1, 1);
     gtk_box_pack_start(GTK_BOX(box), grid, FALSE, FALSE, 0);
@@ -366,13 +367,13 @@ static void on_tx_save(GtkButton *b, gpointer u)
         char b1[32];
         analyze(&L, today, &A);
         if (amount > A.reserve_now) {
-            snprintf(msg, sizeof msg, "예비비 잔액(%s원)보다 큰 지출이에요.\n그래도 저장할까요?", won(A.reserve_now, b1, sizeof b1));
+            snprintf(msg, sizeof msg, "비상금 잔액(%s원)보다 큰 지출이에요.\n그래도 저장할까요?", won(A.reserve_now, b1, sizeof b1));
             analysis_free(&A);
             if (!confirm_dialog(msg)) return;
-            snprintf(msg, sizeof msg, " ⚠️ 예비비 부족");
+            snprintf(msg, sizeof msg, " ⚠️ 비상금 부족");
         } else {
             analysis_free(&A);
-            snprintf(msg, sizeof msg, " 💰 예비비에서 처리 (이번 달 예산 초과 경고에는 포함 안 됨)");
+            snprintf(msg, sizeof msg, " 💰 비상금에서 처리 (이번 달 예산 초과 경고에는 포함 안 됨)");
         }
     }
 
@@ -419,6 +420,81 @@ static void on_tx_delete(GtkButton *b, gpointer u)
     g_free(memo);
 }
 
+/* ---- 내역 수정 ---- */
+static Transaction sel_tx;  /* 목록에서 선택한 내역 (수정 전 값) */
+static int has_sel_tx = 0;
+
+/* 목록에서 내역을 클릭하면 위쪽 입력칸에 내용을 채운다 */
+static void on_tx_selected(GtkTreeSelection *sel, gpointer u)
+{
+    (void)u;
+    GtkTreeModel *model;
+    GtkTreeIter it;
+    if (!gtk_tree_selection_get_selected(sel, &model, &it)) { has_sel_tx = 0; return; }
+    gchar *date, *kind, *cat, *memo;
+    gint64 amount;
+    gtk_tree_model_get(model, &it, TX_DATE, &date, TX_KIND, &kind, TX_CAT, &cat, TX_MEMO, &memo, TX_AMOUNT, &amount, -1);
+
+    memset(&sel_tx, 0, sizeof sel_tx);
+    snprintf(sel_tx.date, DATE_LEN, "%s", date);
+    sel_tx.is_income = !strcmp(kind, "수입");
+    snprintf(sel_tx.category, NAME_LEN, "%s", cat);
+    sel_tx.amount = (long)amount;
+    snprintf(sel_tx.memo, MEMO_LEN, "%s", memo);
+    has_sel_tx = 1;
+
+    char a[32];
+    gtk_entry_set_text(GTK_ENTRY(tx_date), sel_tx.date);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(tx_kind), sel_tx.is_income ? 1 : 0);
+    gtk_combo_box_set_active_id(GTK_COMBO_BOX(tx_cat), sel_tx.category);
+    snprintf(a, sizeof a, "%ld", sel_tx.amount);
+    gtk_entry_set_text(GTK_ENTRY(tx_amount), a);
+    gtk_entry_set_text(GTK_ENTRY(tx_memo), sel_tx.memo);
+    g_free(date);
+    g_free(kind);
+    g_free(cat);
+    g_free(memo);
+}
+
+/* [선택 수정] 버튼: 원래 내역을 지우고 입력칸의 내용으로 다시 추가 */
+static void on_tx_edit(GtkButton *b, gpointer u)
+{
+    (void)b;
+    (void)u;
+    if (!has_sel_tx) { error_dialog("수정할 내역을 목록에서 먼저 선택해 주세요."); return; }
+    const char *date = gtk_entry_get_text(GTK_ENTRY(tx_date));
+    const char *cat = gtk_combo_box_get_active_id(GTK_COMBO_BOX(tx_cat));
+    long amount = parse_money(gtk_entry_get_text(GTK_ENTRY(tx_amount)));
+    if (!cm_valid_date(date)) { error_dialog("날짜는 YYYY-MM-DD 형식으로 입력해 주세요."); return; }
+    if (!cat) { error_dialog("카테고리를 골라 주세요."); return; }
+    if (amount <= 0) { error_dialog("금액을 숫자로 입력해 주세요."); return; }
+
+    Transaction t = {0};
+    snprintf(t.date, DATE_LEN, "%s", date);
+    t.is_income = gtk_combo_box_get_active(GTK_COMBO_BOX(tx_kind)) == 1;
+    snprintf(t.category, NAME_LEN, "%s", cat);
+    t.amount = amount;
+    snprintf(t.memo, MEMO_LEN, "%s", gtk_entry_get_text(GTK_ENTRY(tx_memo)));
+
+    ledger_reload(&L);
+    for (int i = 0; i < L.ntx; i++) {
+        const Transaction *o = &L.txs[i];
+        if (!strcmp(o->date, sel_tx.date) && !strcmp(o->category, sel_tx.category) && !strcmp(o->memo, sel_tx.memo) &&
+            o->amount == sel_tx.amount && o->is_income == sel_tx.is_income) {
+            ledger_del_tx(&L, i);  /* 원래 내역 지우기 */
+            ledger_add_tx(&L, &t); /* 고친 내용 추가 (날짜 순서 유지) */
+            save_ledger();
+            char b1[32];
+            set_status("수정했어요: %s %s %s원", t.date, t.category, won(t.amount, b1, sizeof b1));
+            gtk_entry_set_text(GTK_ENTRY(tx_amount), "");
+            gtk_entry_set_text(GTK_ENTRY(tx_memo), "");
+            refresh_all();
+            return;
+        }
+    }
+    error_dialog("선택한 내역을 찾을 수 없어요. 목록에서 다시 선택해 주세요.");
+}
+
 static GtkWidget *build_transactions(void)
 {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
@@ -462,12 +538,16 @@ static GtkWidget *build_transactions(void)
     gtk_box_pack_start(GTK_BOX(bar), tx_filter, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(bar), gtk_label_new("(열 제목을 누르면 정렬)"), FALSE, FALSE, 0);
     gtk_box_pack_end(GTK_BOX(bar), del, FALSE, FALSE, 0);
+    GtkWidget *edit = gtk_button_new_with_label("✏️ 선택 수정");
+    g_signal_connect(edit, "clicked", G_CALLBACK(on_tx_edit), NULL);
+    gtk_box_pack_end(GTK_BOX(bar), edit, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(box), bar, FALSE, FALSE, 0);
 
     tx_store = gtk_list_store_new(TX_NCOL, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING,
                                   G_TYPE_INT64);
     tx_view = gtk_tree_view_new_with_model(GTK_TREE_MODEL(tx_store));
     add_text_column(tx_view, "날짜", TX_DATE, TX_DATE, FALSE);
+    g_signal_connect(gtk_tree_view_get_selection(GTK_TREE_VIEW(tx_view)), "changed", G_CALLBACK(on_tx_selected), NULL);
     add_text_column(tx_view, "구분", TX_KIND, TX_KIND, FALSE);
     add_text_column(tx_view, "카테고리", TX_CAT, TX_CAT, FALSE);
     add_text_column(tx_view, "금액", TX_AMOUNT_TEXT, TX_AMOUNT, TRUE);
@@ -516,6 +596,7 @@ static void on_cat_selected(GtkTreeSelection *sel, gpointer u)
     if (i >= 0) {
         const Category *c = &L.cats[i];
         char b[32];
+        snprintf(sel_cat, sizeof sel_cat, "%s", c->name);
         gtk_entry_set_text(GTK_ENTRY(cat_name), c->name);
         gtk_combo_box_set_active(GTK_COMBO_BOX(cat_type), c->type);
         snprintf(b, sizeof b, "%ld", c->budget);
@@ -574,7 +655,7 @@ static void on_settings_save(GtkButton *b, gpointer u)
     int d = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(set_danger));
     long r = parse_money(gtk_entry_get_text(GTK_ENTRY(set_reserve)));
     if (d <= w) { error_dialog("'위험' 기준은 '주의' 기준보다 커야 해요."); return; }
-    if (r < 0) { error_dialog("예비비 시작 금액은 숫자로 입력해 주세요."); return; }
+    if (r < 0) { error_dialog("비상금 시작 금액은 숫자로 입력해 주세요."); return; }
     ledger_reload(&L);
     L.set.warn = w;
     L.set.danger = d;
@@ -634,7 +715,7 @@ static GtkWidget *build_categories(void)
     gtk_label_set_markup(GTK_LABEL(help),
                          "<b>고정</b>  결제일에 정해진 금액 (자동 등록)\n"
                          "<b>변동</b>  소비 속도로 월말을 예측\n"
-                         "<b>비정기</b>  예측하지 않고 매달 예비비로 적립\n"
+                         "<b>비정기</b>  예측하지 않고 매달 비상금으로 적립\n"
                          "<b>수입</b>  용돈, 아르바이트 등");
     gtk_label_set_xalign(GTK_LABEL(help), 0);
     gtk_widget_set_margin_start(help, 6);
@@ -647,7 +728,7 @@ static GtkWidget *build_categories(void)
     gtk_container_set_border_width(GTK_CONTAINER(sg), 10);
     set_warn = labeled(sg, 0, "주의 (%p 초과)", gtk_spin_button_new_with_range(0, 100, 1));
     set_danger = labeled(sg, 1, "위험 (%p 초과)", gtk_spin_button_new_with_range(1, 100, 1));
-    set_reserve = labeled(sg, 2, "예비비 시작 금액", gtk_entry_new());
+    set_reserve = labeled(sg, 2, "비상금 시작 금액", gtk_entry_new());
     GtkWidget *ssave = gtk_button_new_with_label("기준 저장");
     g_signal_connect(ssave, "clicked", G_CALLBACK(on_settings_save), NULL);
     gtk_grid_attach(GTK_GRID(sg), ssave, 1, 3, 1, 1);
@@ -662,16 +743,16 @@ static GtkWidget *build_categories(void)
     return box;
 }
 
-/* ============ 예비비 ============ */
+/* ============ 비상금 ============ */
 
 static void refresh_reserve(const Analysis *A)
 {
     char b1[32], b2[32], b3[32], b4[32], b5[32], b6[32], b7[32], m[1024];
     snprintf(m, sizeof m,
-             "지난달까지 모은 예비비   <b>%s원</b>\n"
+             "지난달까지 모은 비상금   <b>%s원</b>\n"
              "이번 달 적립 (목표)        <b>+%s원</b>\n"
              "이번 달 사용                  <b>-%s원</b>\n"
-             "<span size='large'>현재 예비비 잔액          <b>%s원</b></span>\n\n"
+             "<span size='large'>현재 비상금 잔액          <b>%s원</b></span>\n\n"
              "변동지출 예상 %s원 / 변동 예산 %s원 → 예상 초과 <b>%s원</b>\n"
              "초과한 만큼 이번 달 적립에서 빠져요.",
              won(A->reserve_prev, b1, sizeof b1), won(A->irr_alloc, b2, sizeof b2), won(A->irr_spent, b3, sizeof b3),
@@ -710,7 +791,7 @@ static GtkWidget *build_reserve(void)
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_container_set_border_width(GTK_CONTAINER(box), 12);
 
-    GtkWidget *f = gtk_frame_new(" 이번 달 예비비 (옷·경조사·경험처럼 예측할 수 없는 지출) ");
+    GtkWidget *f = gtk_frame_new(" 이번 달 비상금 (옷·경조사·경험처럼 예측할 수 없는 지출) ");
     GtkWidget *inner = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_container_set_border_width(GTK_CONTAINER(inner), 10);
     res_summary = gtk_label_new("");
@@ -723,7 +804,7 @@ static GtkWidget *build_reserve(void)
     gtk_container_add(GTK_CONTAINER(f), inner);
     gtk_box_pack_start(GTK_BOX(box), f, FALSE, FALSE, 0);
 
-    GtkWidget *uf = gtk_frame_new(" 이번 달 예비비 사용 내역 ");
+    GtkWidget *uf = gtk_frame_new(" 이번 달 비상금 사용 내역 ");
     res_uses = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(res_uses), 0);
     gtk_widget_set_margin_start(res_uses, 10);
@@ -902,7 +983,7 @@ int main(int argc, char **argv)
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_dashboard(), gtk_label_new("📊 대시보드"));
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_transactions(), gtk_label_new("✏️ 수입·지출"));
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_categories(), gtk_label_new("🗂 카테고리 설정"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_reserve(), gtk_label_new("💰 예비비"));
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_reserve(), gtk_label_new("💰 비상금"));
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_report(), gtk_label_new("📄 리포트"));
     gtk_box_pack_start(GTK_BOX(vbox), notebook, TRUE, TRUE, 0);
 
@@ -913,7 +994,7 @@ int main(int argc, char **argv)
     gtk_container_add(GTK_CONTAINER(win), vbox);
 
     refresh_all();
-    if (changed > 0) set_status("고정지출 자동 등록 / 예비비 정산 %d건을 처리했어요. 데이터: %s", changed, dir);
+    if (changed > 0) set_status("고정지출 자동 등록 / 비상금 정산 %d건을 처리했어요. 데이터: %s", changed, dir);
     else set_status("데이터 폴더: %s", dir);
 
     gtk_widget_show_all(win);

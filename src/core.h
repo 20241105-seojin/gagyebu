@@ -4,7 +4,7 @@
  * 참고 코드: https://github.com/artificialsahil/EXPENSE-TRACKER
  *   (expense_tracker.c: 지출 추가/조회/합계/파일 저장)
  * 위 코드의 "기록 -> 합계 -> 파일 저장" 구조를 바탕으로
- * 사용자 정의 카테고리, 고정/변동/비정기 구분, 예비비, 상태 경고,
+ * 사용자 정의 카테고리, 고정/변동/비정기 구분, 비상금, 상태 경고,
  * 유형별 월말 예측, 파일 불러오기, 삭제 기능을 추가했다.
  */
 #ifndef CORE_H
@@ -21,7 +21,7 @@
 typedef enum {
     CAT_FIXED = 0,     /* 고정: 통신비, 구독료 - 결제일에 정해진 금액 */
     CAT_VARIABLE = 1,  /* 변동: 식비, 카페 - 소비 속도로 예측 */
-    CAT_IRREGULAR = 2, /* 비정기: 옷, 경조사, 경험 - 예측하지 않고 예비비로 관리 */
+    CAT_IRREGULAR = 2, /* 비정기: 옷, 경조사, 경험 - 예측하지 않고 비상금으로 관리 */
     CAT_INCOME = 3     /* 수입: 용돈, 아르바이트 */
 } CatType;
 
@@ -54,13 +54,13 @@ typedef struct {
     long allocated; /* 목표 적립액 */
     long saved;     /* 실제 적립액 (변동지출 초과분 차감 후) */
     long used;      /* 비정기 지출로 사용한 금액 */
-    long balance;   /* 월말 예비비 잔액 */
+    long balance;   /* 월말 비상금 잔액 */
 } ReserveRecord;
 
 typedef struct {
     int warn;          /* 주의 기준 (%p), 기본 5 */
     int danger;        /* 위험 기준 (%p), 기본 15 */
-    long reserve_init; /* 시작할 때 이미 모아 둔 예비비 */
+    long reserve_init; /* 시작할 때 이미 모아 둔 비상금 */
     char start[MONTH_LEN]; /* 사용 시작 월 */
 } Settings;
 
@@ -98,13 +98,13 @@ typedef struct {
     long var_spent, irr_spent;
 
     long var_pred;          /* 변동지출 월말 예측 */
-    long month_end_pred;    /* 고정 + 변동예측 + 예비비 적립 */
+    long month_end_pred;    /* 고정 + 변동예측 + 비상금 적립 */
     long simple_pred;       /* 기존 방식: 전체 지출 / 경과일 * 일수 */
     long daily_recommend;   /* 하루 권장 지출액 */
     long daily_avg;         /* 현재 하루 평균 변동지출 */
 
-    long reserve_prev;      /* 지난달까지 예비비 잔액 */
-    long reserve_now;       /* 현재 예비비 잔액 */
+    long reserve_prev;      /* 지난달까지 비상금 잔액 */
+    long reserve_now;       /* 현재 비상금 잔액 */
     long pred_overspend;    /* 변동지출 예상 초과액 */
     double saving_rate;     /* 예상 적립 달성률 % */
 
@@ -138,6 +138,7 @@ int cat_type_from_name(const char *s);
 int ledger_find_cat(const Ledger *L, const char *name);
 int ledger_set_cat(Ledger *L, const Category *c); /* 같은 이름이 있으면 수정 */
 int ledger_del_cat(Ledger *L, const char *name);
+int ledger_rename_cat(Ledger *L, const char *old_name, const char *new_name);
 
 /* ---- 거래 ---- */
 int ledger_add_tx(Ledger *L, const Transaction *t);
@@ -146,7 +147,7 @@ void cm_sanitize(char *s); /* 파일 구분자 '|' 와 줄바꿈 제거 */
 
 /* ---- 자동 처리 ---- */
 int ledger_apply_fixed(Ledger *L, const char *today); /* 결제일 지난 고정지출 자동 등록, 등록 개수 반환 */
-int ledger_close_months(Ledger *L, const char *today); /* 지난 달 예비비 정산 */
+int ledger_close_months(Ledger *L, const char *today); /* 지난 달 비상금 정산 */
 long ledger_month_spent(const Ledger *L, const char *month, CatType type);
 
 /* ---- 분석 ---- */

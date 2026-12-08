@@ -6,10 +6,10 @@
  * 사용법:
  *   ./gagyebu               메뉴 실행
  *   ./gagyebu status        이번 달 현황·경고 출력
- *   ./gagyebu reserve       예비비 현황 출력
+ *   ./gagyebu reserve       비상금 현황 출력
  *   ./gagyebu report        월별 리포트를 표준출력으로 (리다이렉션 가능)
  *   ./gagyebu save-report   fork() 로 자식 프로세스가 reports/ 에 리포트 저장
- *   ./gagyebu auto          고정지출 자동 등록 + 지난달 예비비 정산 (cron 용)
+ *   ./gagyebu auto          고정지출 자동 등록 + 지난달 비상금 정산 (cron 용)
  */
 #define _POSIX_C_SOURCE 200809L
 #include "core.h"
@@ -129,7 +129,7 @@ static void print_status(void)
            over ? "⚠️  초과 예상" : "✅");
     printf(" 하루 권장 지출   %s%12s원%s  (현재 하루 평균 %s원, 남은 %d일)\n", C_BOLD,
            won(A.daily_recommend, b1, sizeof b1), C_RESET, won(A.daily_avg, b2, sizeof b2), A.remaining_days);
-    printf(" 예비비 잔액      %s%12s원%s  (예상 적립 달성률 %.0f%%)\n", C_BOLD, won(A.reserve_now, b1, sizeof b1), C_RESET,
+    printf(" 비상금 잔액      %s%12s원%s  (예상 적립 달성률 %.0f%%)\n", C_BOLD, won(A.reserve_now, b1, sizeof b1), C_RESET,
            A.saving_rate);
 
     printf("\n %s[카테고리별 상태]%s 예산 사용률 vs 이번 달 경과율 %.1f%%\n", C_BOLD, C_RESET, A.elapsed);
@@ -151,7 +151,7 @@ static void print_status(void)
         } else {
             icon = "💰";
             color = C_BLUE;
-            tail = " 예비비에서 사용";
+            tail = " 비상금에서 사용";
         }
         printf("  %s %s%s%s %3.0f%%  %s [%s]  %s / %s원%s%s%s\n", icon, color, bar(frac, bb, sizeof bb), C_RESET,
                s->usage, s->cat->name, cat_type_name(s->cat->type), won(s->spent, b1, sizeof b1),
@@ -170,12 +170,12 @@ static void print_reserve(void)
     char b1[32], b2[32], bb[64];
     analyze(&L, today, &A);
 
-    title("예비비 현황 — 옷·경조사·경험처럼 예측할 수 없는 지출");
-    printf(" 지난달까지 모은 예비비   %12s원\n", won(A.reserve_prev, b1, sizeof b1));
+    title("비상금 현황 — 옷·경조사·경험처럼 예측할 수 없는 지출");
+    printf(" 지난달까지 모은 비상금   %12s원\n", won(A.reserve_prev, b1, sizeof b1));
     printf(" 이번 달 적립 (목표)     +%12s원\n", won(A.irr_alloc, b1, sizeof b1));
     printf(" 이번 달 사용            -%12s원\n", won(A.irr_spent, b1, sizeof b1));
     printf(" ─────────────────────────────────────\n");
-    printf(" %s현재 예비비 잔액         %12s원%s\n", C_BOLD, won(A.reserve_now, b1, sizeof b1), C_RESET);
+    printf(" %s현재 비상금 잔액         %12s원%s\n", C_BOLD, won(A.reserve_now, b1, sizeof b1), C_RESET);
 
     const char *col = A.saving_rate >= 100 ? C_GREEN : (A.saving_rate >= 70 ? C_YELLOW : C_RED);
     printf("\n 예상 적립 달성률  %s%s%s %.0f%%\n", col, bar(A.saving_rate / 100.0, bb, sizeof bb), C_RESET, A.saving_rate);
@@ -227,7 +227,7 @@ static void edit_categories(void)
     title("카테고리 설정 — 내 소비 패턴에 맞게 직접 만들기");
     list_categories();
     printf("\n  유형 설명: 고정(결제일에 자동 등록) / 변동(소비 속도로 예측) /\n"
-           "            비정기(예측하지 않고 예비비로 적립) / 수입\n");
+           "            비정기(예측하지 않고 비상금으로 적립) / 수입\n");
     long k = read_long("\n 1. 추가·수정  2. 삭제  0. 돌아가기 > ");
     if (k == 1) {
         Category c = {0};
@@ -263,19 +263,19 @@ static void edit_settings(void)
     ledger_reload(&L);
     title("경고 기준 설정");
     printf(" 예산 사용률이 이번 달 경과율보다 몇 %%p 높을 때 경고할지 정해요.\n");
-    printf(" 현재: 주의 %d%%p 초과 / 위험 %d%%p 초과 / 예비비 시작 금액 %s원\n", L.set.warn, L.set.danger,
+    printf(" 현재: 주의 %d%%p 초과 / 위험 %d%%p 초과 / 비상금 시작 금액 %s원\n", L.set.warn, L.set.danger,
            won(L.set.reserve_init, b, sizeof b));
     printf(" (엔터만 누르면 그대로 유지)\n\n");
     long w = read_long(" 주의 기준 (%p) > ");
     long d = read_long(" 위험 기준 (%p) > ");
-    long r = read_long(" 예비비 시작 금액 (이미 모아 둔 돈, 원) > ");
+    long r = read_long(" 비상금 시작 금액 (이미 모아 둔 돈, 원) > ");
     int nw = w >= 0 ? (int)w : L.set.warn, nd = d >= 0 ? (int)d : L.set.danger;
     if (nd <= nw) { printf(" '위험' 기준은 '주의' 기준보다 커야 해요.\n"); return; }
     L.set.warn = nw;
     L.set.danger = nd;
     if (r >= 0) L.set.reserve_init = r;
     save_or_warn();
-    printf(" ✅ 저장했어요: 주의 %d%%p / 위험 %d%%p / 예비비 시작 %s원\n", L.set.warn, L.set.danger,
+    printf(" ✅ 저장했어요: 주의 %d%%p / 위험 %d%%p / 비상금 시작 %s원\n", L.set.warn, L.set.danger,
            won(L.set.reserve_init, b, sizeof b));
 }
 
@@ -316,11 +316,11 @@ static void add_transaction(void)
         Analysis A;
         analyze(&L, today, &A);
         if (t.amount > A.reserve_now) {
-            printf(" %s⚠️  예비비 잔액(%s원)보다 큰 지출이에요!%s\n", C_RED, won(A.reserve_now, b1, sizeof b1), C_RESET);
+            printf(" %s⚠️  비상금 잔액(%s원)보다 큰 지출이에요!%s\n", C_RED, won(A.reserve_now, b1, sizeof b1), C_RESET);
             read_line(" 그래도 저장할까요? (y/n) > ", buf, sizeof buf);
             if (buf[0] != 'y' && buf[0] != 'Y') { analysis_free(&A); printf(" 취소했어요.\n"); return; }
         } else {
-            printf(" 💰 예비비에서 처리돼요. 이번 달 예산 초과 경고에는 포함되지 않아요.\n");
+            printf(" 💰 비상금에서 처리돼요. 이번 달 예산 초과 경고에는 포함되지 않아요.\n");
         }
         analysis_free(&A);
     }
@@ -406,7 +406,7 @@ int main(int argc, char **argv)
 
     if (argc > 1) {
         int rc = 0;
-        if (!strcmp(argv[1], "auto")) printf("[%s] 자동 처리 %d건 (고정지출 등록 / 예비비 정산)\n", today, changed);
+        if (!strcmp(argv[1], "auto")) printf("[%s] 자동 처리 %d건 (고정지출 등록 / 비상금 정산)\n", today, changed);
         else if (!strcmp(argv[1], "status")) print_status();
         else if (!strcmp(argv[1], "reserve")) print_reserve();
         else if (!strcmp(argv[1], "report")) write_report(&L, today, stdout);
@@ -419,7 +419,7 @@ int main(int argc, char **argv)
         return rc;
     }
 
-    if (changed > 0) printf(" 📌 고정지출 자동 등록 / 예비비 정산 %d건을 처리했어요.\n", changed);
+    if (changed > 0) printf(" 📌 고정지출 자동 등록 / 비상금 정산 %d건을 처리했어요.\n", changed);
     while (1) {
         title("💸 가계부 — 대학생 지출 관리");
         printf(" 기준일 %s   데이터 %s%s%s\n\n", today, C_DIM, L.dir, C_RESET);
@@ -427,7 +427,7 @@ int main(int argc, char **argv)
         printf("  2. 이번 달 내역            7. 경고 기준 설정\n");
         printf("  3. 내역 삭제               8. 월별 리포트 보기\n");
         printf("  4. 이번 달 현황·경고       9. 월별 리포트 저장 (fork)\n");
-        printf("  5. 예비비 현황             0. 종료\n");
+        printf("  5. 비상금 현황             0. 종료\n");
         long c = read_long("\n 선택 > ");
         if (c == INPUT_EOF || c == 0) break;
         ledger_reload(&L);

@@ -191,6 +191,29 @@ int ledger_del_cat(Ledger *L, const char *name)
     return 0;
 }
 
+/* 카테고리 이름 바꾸기: 기존 거래 내역의 카테고리 이름도 함께 바꾼다 */
+int ledger_rename_cat(Ledger *L, const char *old_name, const char *new_name)
+{
+    int i = ledger_find_cat(L, old_name);
+    if (i < 0) return -1;                             /* 원래 카테고리가 없음 */
+    if (ledger_find_cat(L, new_name) >= 0) return -2; /* 새 이름이 이미 있음 */
+
+    char oldn[NAME_LEN], newn[NAME_LEN];
+    copy_str(oldn, old_name, NAME_LEN);
+    copy_str(newn, new_name, NAME_LEN);
+    cm_sanitize(newn);
+
+    int changed = 0;
+    for (int k = 0; k < L->ntx; k++) {
+        if (strcmp(L->txs[k].category, oldn) == 0) {
+            copy_str(L->txs[k].category, newn, NAME_LEN);
+            changed++;
+        }
+    }
+    copy_str(L->cats[i].name, newn, NAME_LEN);
+    return changed; /* 바뀐 내역 개수 */
+}
+
 /* ================= 거래 ================= */
 
 int ledger_add_tx(Ledger *L, const Transaction *t)
@@ -253,7 +276,7 @@ static void default_data(Ledger *L, const char *today)
         {"식비", CAT_VARIABLE, 300000, 0},
         {"카페·간식", CAT_VARIABLE, 80000, 0},
         {"생활용품", CAT_VARIABLE, 50000, 0},
-        {"예비비(옷·경조사·경험)", CAT_IRREGULAR, 70000, 0},
+        {"비상금(옷·경조사·경험)", CAT_IRREGULAR, 70000, 0},
         {"용돈", CAT_INCOME, 500000, 0},
         {"아르바이트", CAT_INCOME, 300000, 0},
     };
@@ -544,7 +567,7 @@ int ledger_close_months(Ledger *L, const char *today)
         long prev = L->nres > 0 ? L->res[L->nres - 1].balance : L->set.reserve_init;
         long used = ledger_month_spent(L, m, CAT_IRREGULAR);
         long var = ledger_month_spent(L, m, CAT_VARIABLE);
-        long over = var > var_budget ? var - var_budget : 0; /* 변동지출 초과분은 예비비 적립에서 뺀다 */
+        long over = var > var_budget ? var - var_budget : 0; /* 변동지출 초과분은 비상금 적립에서 뺀다 */
         ReserveRecord r = {0};
         copy_str(r.month, m, MONTH_LEN);
         r.allocated = alloc;
@@ -652,7 +675,7 @@ void analyze(const Ledger *L, const char *today, Analysis *A)
     A->daily_recommend = var_left > 0 ? var_left / rd : 0;
     A->daily_avg = A->var_spent / d;
 
-    /* 예비비 */
+    /* 비상금 */
     A->reserve_prev = L->set.reserve_init;
     for (int i = 0; i < L->nres; i++)
         if (strcmp(L->res[i].month, A->month) < 0) A->reserve_prev = L->res[i].balance;
@@ -677,13 +700,13 @@ void analyze(const Ledger *L, const char *today, Analysis *A)
         WARN(A, "⚠️ 월말 예상 지출 %s원 — 예산 %s원보다 %s원 초과 예상", won(A->month_end_pred, b1, sizeof b1),
              won(A->total_budget, b2, sizeof b2), won(A->month_end_pred - A->total_budget, b3, sizeof b3));
     if (A->pred_overspend > 0 && A->irr_alloc > 0)
-        WARN(A, "💰 이대로면 예비비 적립이 %s원 줄어요 (적립 달성률 %.0f%%)",
+        WARN(A, "💰 이대로면 비상금 적립이 %s원 줄어요 (적립 달성률 %.0f%%)",
              won(A->pred_overspend, b1, sizeof b1), A->saving_rate);
     if (A->daily_avg > A->daily_recommend)
         WARN(A, "📉 하루 평균 %s원 → 권장 %s원: 하루 %s원 줄이기", won(A->daily_avg, b1, sizeof b1),
              won(A->daily_recommend, b2, sizeof b2), won(A->daily_avg - A->daily_recommend, b3, sizeof b3));
     if (A->reserve_now < 0)
-        WARN(A, "⛔ 예비비가 %s원 부족해요", won(-A->reserve_now, b1, sizeof b1));
+        WARN(A, "⛔ 비상금이 %s원 부족해요", won(-A->reserve_now, b1, sizeof b1));
 }
 
 void analysis_free(Analysis *A)
@@ -749,7 +772,7 @@ void write_report(const Ledger *L, const char *today, FILE *out)
 
     fprintf(out, "[월말 예측]\n");
     fprintf(out, "  기존 방식 (전체 지출 ÷ 경과일 × 일수): %s원\n", won(A.simple_pred, b1, sizeof b1));
-    fprintf(out, "  유형별 예측: 고정 %s + 변동 %s + 예비비 적립 %s\n",
+    fprintf(out, "  유형별 예측: 고정 %s + 변동 %s + 비상금 적립 %s\n",
             won(A.fixed_paid + A.fixed_unpaid, b1, sizeof b1), won(A.var_pred, b2, sizeof b2),
             won(A.irr_alloc, b3, sizeof b3));
     fprintf(out, "  → 월말 예상 지출 %s원 / 예산 %s원\n", won(A.month_end_pred, b1, sizeof b1),
@@ -759,7 +782,7 @@ void write_report(const Ledger *L, const char *today, FILE *out)
     fprintf(out, "  하루 권장 지출액 %s원 (남은 %d일), 현재 하루 평균 %s원\n\n", won(A.daily_recommend, b1, sizeof b1),
             A.remaining_days, won(A.daily_avg, b2, sizeof b2));
 
-    fprintf(out, "[예비비]\n");
+    fprintf(out, "[비상금]\n");
     fprintf(out, "  지난달까지 %s원 + 이번 달 적립 %s원 - 사용 %s원\n", won(A.reserve_prev, b1, sizeof b1),
             won(A.irr_alloc, b2, sizeof b2), won(A.irr_spent, b3, sizeof b3));
     fprintf(out, "  → 현재 잔액 %s원, 예상 적립 달성률 %.0f%%\n\n", won(A.reserve_now, b1, sizeof b1), A.saving_rate);
