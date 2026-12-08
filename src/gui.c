@@ -316,27 +316,69 @@ static void on_kind_changed(GtkComboBox *c, gpointer u)
     fill_tx_categories();
 }
 
+static GtkWidget *tx_kind_filter, *tx_sum_label; /* 구분 필터, 합계 표시 */
+static int filling_months = 0;                   /* 기간 목록을 채우는 중인지 */
+
+/* 기간 선택 목록 채우기: 전체 기간 + 이번 달 + 기록이 있는 달들 */
+static void fill_month_filter(void)
+{
+    gchar *prev = g_strdup(gtk_combo_box_get_active_id(GTK_COMBO_BOX(tx_filter)));
+    char cur[MONTH_LEN], last[MONTH_LEN] = "", label[64];
+    cm_month_of(today, cur);
+
+    filling_months = 1;
+    gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(tx_filter));
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(tx_filter), "all", "전체 기간");
+    snprintf(label, sizeof label, "%s (이번 달)", cur);
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(tx_filter), cur, label);
+    for (int i = L.ntx - 1; i >= 0; i--) { /* 최신 달부터 */
+        char m[MONTH_LEN];
+        cm_month_of(L.txs[i].date, m);
+        if (strcmp(m, last) == 0) continue; /* 같은 달은 한 번만 */
+        snprintf(last, sizeof last, "%s", m);
+        if (strcmp(m, cur) == 0) continue;  /* 이번 달은 이미 넣음 */
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(tx_filter), m, m);
+    }
+    if (!prev || !gtk_combo_box_set_active_id(GTK_COMBO_BOX(tx_filter), prev))
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(tx_filter), cur);
+    filling_months = 0;
+    g_free(prev);
+}
+
 static void refresh_tx_list(void)
 {
-    char month[MONTH_LEN], b[32];
-    cm_month_of(today, month);
-    gboolean only_month = gtk_combo_box_get_active(GTK_COMBO_BOX(tx_filter)) == 0;
+    char b1[32], b2[32], b3[32], msg[200];
+    const char *period = gtk_combo_box_get_active_id(GTK_COMBO_BOX(tx_filter)); /* "all" 또는 "YYYY-MM" */
+    int kind = gtk_combo_box_get_active(GTK_COMBO_BOX(tx_kind_filter));        /* 0 전체, 1 수입, 2 지출 */
+    int all = (period == NULL || strcmp(period, "all") == 0);
+    long in = 0, out = 0;
+    int n = 0;
+
     gtk_list_store_clear(tx_store);
     for (int i = L.ntx - 1; i >= 0; i--) { /* 최신 거래가 위로 */
         const Transaction *t = &L.txs[i];
-        if (only_month && strncmp(t->date, month, 7) != 0) continue;
+        if (!all && strncmp(t->date, period, 7) != 0) continue;
+        if (kind == 1 && !t->is_income) continue;
+        if (kind == 2 && t->is_income) continue;
         GtkTreeIter it;
         gtk_list_store_append(tx_store, &it);
         gtk_list_store_set(tx_store, &it, TX_DATE, t->date, TX_KIND, t->is_income ? "수입" : "지출", TX_CAT,
-                           t->category, TX_AMOUNT_TEXT, won(t->amount, b, sizeof b), TX_MEMO, t->memo, TX_AMOUNT,
+                           t->category, TX_AMOUNT_TEXT, won(t->amount, b1, sizeof b1), TX_MEMO, t->memo, TX_AMOUNT,
                            (gint64)t->amount, -1);
+        if (t->is_income) in += t->amount;
+        else out += t->amount;
+        n++;
     }
+    snprintf(msg, sizeof msg, "%d건  |  수입 %s원  |  지출 %s원  |  차액 %s원", n, won(in, b1, sizeof b1),
+             won(out, b2, sizeof b2), won(in - out, b3, sizeof b3));
+    gtk_label_set_text(GTK_LABEL(tx_sum_label), msg);
 }
 
 static void on_filter_changed(GtkComboBox *c, gpointer u)
 {
     (void)c;
     (void)u;
+    if (filling_months) return; /* 목록을 채우는 중에는 무시 */
     refresh_tx_list();
 }
 
@@ -527,15 +569,19 @@ static GtkWidget *build_transactions(void)
     gtk_box_pack_start(GTK_BOX(box), f, FALSE, FALSE, 0);
 
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    tx_filter = gtk_combo_box_text_new();
-    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(tx_filter), "이번 달");
-    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(tx_filter), "전체 기간");
-    gtk_combo_box_set_active(GTK_COMBO_BOX(tx_filter), 0);
+    tx_filter = gtk_combo_box_text_new(); /* 기간: 목록은 fill_month_filter() 가 채움 */
     g_signal_connect(tx_filter, "changed", G_CALLBACK(on_filter_changed), NULL);
+    tx_kind_filter = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(tx_kind_filter), "수입+지출");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(tx_kind_filter), "수입만");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(tx_kind_filter), "지출만");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(tx_kind_filter), 0);
+    g_signal_connect(tx_kind_filter, "changed", G_CALLBACK(on_filter_changed), NULL);
     GtkWidget *del = gtk_button_new_with_label("🗑 선택 삭제");
     g_signal_connect(del, "clicked", G_CALLBACK(on_tx_delete), NULL);
     gtk_box_pack_start(GTK_BOX(bar), gtk_label_new("내역 보기:"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(bar), tx_filter, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(bar), tx_kind_filter, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(bar), gtk_label_new("(열 제목을 누르면 정렬)"), FALSE, FALSE, 0);
     gtk_box_pack_end(GTK_BOX(bar), del, FALSE, FALSE, 0);
     GtkWidget *edit = gtk_button_new_with_label("✏️ 선택 수정");
@@ -553,6 +599,9 @@ static GtkWidget *build_transactions(void)
     add_text_column(tx_view, "금액", TX_AMOUNT_TEXT, TX_AMOUNT, TRUE);
     add_text_column(tx_view, "메모", TX_MEMO, TX_MEMO, FALSE);
     gtk_box_pack_start(GTK_BOX(box), scrolled(tx_view), TRUE, TRUE, 0);
+    tx_sum_label = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(tx_sum_label), 0);
+    gtk_box_pack_start(GTK_BOX(box), tx_sum_label, FALSE, FALSE, 0);
     return box;
 }
 
@@ -903,6 +952,7 @@ static void refresh_all(void)
     refresh_reserve(&A);
     analysis_free(&A);
     fill_tx_categories();
+    fill_month_filter();
     refresh_tx_list();
     refresh_categories();
     refresh_report();
