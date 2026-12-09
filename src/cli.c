@@ -421,7 +421,7 @@ int main(int argc, char **argv)
 
     if (changed > 0) printf(" 📌 고정지출 자동 등록 / 비상금 정산 %d건을 처리했어요.\n", changed);
     while (1) {
-        title("💸 가계부 — 대학생 지출 관리");
+        title("💸 가계부 — 개인 지출 관리");
         printf(" 기준일 %s   데이터 %s%s%s\n\n", today, C_DIM, L.dir, C_RESET);
         printf("  1. 수입/지출 추가          6. 카테고리 설정\n");
         printf("  2. 이번 달 내역            7. 경고 기준 설정\n");

@@ -1024,7 +1024,7 @@ int main(int argc, char **argv)
     gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(hb), TRUE);
     gtk_header_bar_set_title(GTK_HEADER_BAR(hb), "가계부");
     char sub[64];
-    snprintf(sub, sizeof sub, "대학생 지출 관리 · 기준일 %s", today);
+    snprintf(sub, sizeof sub, "개인 지출 관리 · 기준일 %s", today);
     gtk_header_bar_set_subtitle(GTK_HEADER_BAR(hb), sub);
     gtk_window_set_titlebar(GTK_WINDOW(win), hb);
 
